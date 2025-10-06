@@ -1,78 +1,47 @@
-use enigo::Enigo;
-use enigo::Key;
-use enigo::Keyboard;
-use enigo::Settings;
-use tauri::AppHandle;
-use tauri_plugin_clipboard_manager::ClipboardExt;
+use enigo::{Enigo, Keyboard, Settings};
+use log::debug;
 
-/// Sends a paste command (Cmd+V or Ctrl+V) using platform-specific virtual key codes.
-/// This ensures the paste works regardless of keyboard layout (e.g., Russian, AZERTY, DVORAK).
-fn send_paste() -> Result<(), String> {
-    // Platform-specific key definitions
-    #[cfg(target_os = "macos")]
-    let (modifier_key, v_key_code) = (Key::Meta, Key::Other(9));
-    #[cfg(target_os = "windows")]
-    let (modifier_key, v_key_code) = (Key::Control, Key::Other(0x56)); // VK_V
+/// Types text directly into the active application using enigo.text()
+/// This works across all applications without using the clipboard
+pub fn paste(text: String, _app_handle: tauri::AppHandle) -> Result<(), String> {
+    debug!("Attempting to type text: {}", text);
+    
+    // Try different approaches for Linux compatibility
+    
+    // Approach 1: Use enigo with explicit Linux settings
     #[cfg(target_os = "linux")]
-    let (modifier_key, v_key_code) = (Key::Control, Key::Unicode('v'));
-
-    let mut enigo = Enigo::new(&Settings::default())
-        .map_err(|e| format!("Failed to initialize Enigo: {}", e))?;
-
-    // Press Ctrl (or Cmd on macOS)
-    enigo
-        .key(modifier_key, enigo::Direction::Press)
-        .map_err(|e| format!("Failed to press modifier key: {}", e))?;
-
-    // Linux terminals need Ctrl+Shift+V (Ctrl+V is reserved for terminal control)
-    #[cfg(target_os = "linux")]
-    enigo
-        .key(Key::Shift, enigo::Direction::Press)
-        .map_err(|e| format!("Failed to press Shift: {}", e))?;
-
-    // Press V
-    enigo
-        .key(v_key_code, enigo::Direction::Press)
-        .map_err(|e| format!("Failed to press V key: {}", e))?;
-
-    // Release in reverse order
-    enigo
-        .key(v_key_code, enigo::Direction::Release)
-        .map_err(|e| format!("Failed to release V key: {}", e))?;
-
-    #[cfg(target_os = "linux")]
-    enigo
-        .key(Key::Shift, enigo::Direction::Release)
-        .map_err(|e| format!("Failed to release Shift: {}", e))?;
-
-    enigo
-        .key(modifier_key, enigo::Direction::Release)
-        .map_err(|e| format!("Failed to release modifier key: {}", e))?;
-
-    Ok(())
-}
-
-pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
-    let clipboard = app_handle.clipboard();
-
-    // get the current clipboard content
-    let clipboard_content = clipboard.read_text().unwrap_or_default();
-
-    clipboard
-        .write_text(&text)
-        .map_err(|e| format!("Failed to write to clipboard: {}", e))?;
-
-    // small delay to ensure the clipboard content has been written to
-    std::thread::sleep(std::time::Duration::from_millis(50));
-
-    send_paste()?;
-
-    std::thread::sleep(std::time::Duration::from_millis(50));
-
-    // restore the clipboard
-    clipboard
-        .write_text(&clipboard_content)
-        .map_err(|e| format!("Failed to restore clipboard: {}", e))?;
+    {
+        // On Linux, try with a longer delay and use X11 backend explicitly
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        
+        let settings = Settings {
+            linux_delay: 12, // microseconds between key events (default is 12)
+            ..Default::default()
+        };
+        
+        let mut enigo = Enigo::new(&settings)
+            .map_err(|e| format!("Failed to initialize Enigo: {}", e))?;
+        
+        debug!("Typing text using enigo.text()");
+        enigo
+            .text(&text)
+            .map_err(|e| format!("Failed to type text: {}", e))?;
+        
+        debug!("Text typed successfully");
+    }
+    
+    // Approach for other platforms (macOS, Windows)
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        
+        let mut enigo = Enigo::new(&Settings::default())
+            .map_err(|e| format!("Failed to initialize Enigo: {}", e))?;
+        
+        enigo
+            .text(&text)
+            .map_err(|e| format!("Failed to type text: {}", e))?;
+    }
 
     Ok(())
 }
